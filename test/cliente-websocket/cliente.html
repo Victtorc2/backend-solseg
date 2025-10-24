@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <title>Test WebSocket</title>
+  <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+</head>
+<body>
+  <h2>🔗 Test WebSocket</h2>
+
+  <label>ID Usuario:</label>
+  <input type="number" id="userId" placeholder="Ejemplo: 1" />
+  <button id="connectBtn">Conectar</button>
+
+  <div id="status"></div>
+  <hr>
+  <h3>Notificaciones:</h3>
+  <div id="notificaciones"></div>
+
+  <script>
+    let socket;
+
+    document.getElementById('connectBtn').addEventListener('click', () => {
+      const userId = document.getElementById('userId').value;
+      if (!userId) return alert('Ingresa un userId');
+
+      socket = io('http://localhost:3000', {
+        query: { userId }
+      });
+
+      const status = document.getElementById('status');
+      const notifs = document.getElementById('notificaciones');
+
+      socket.on('connect', () => {
+        status.innerHTML = `✅ Conectado con ID: ${userId}`;
+      });
+
+      socket.on('disconnect', () => {
+        status.innerHTML = `🔴 Desconectado`;
+      });
+
+      // 👇 Escuchar notificaciones desde el backend
+socket.on('notificacion', (data) => {
+        console.log('🔔 Notificación recibida:', data);
+        const div = document.createElement('div');
+        div.textContent = `🔔 ${data.mensaje}`;
+        notifs.appendChild(div);
+      });
+    });
+  </script>
+</body>
+</html>
