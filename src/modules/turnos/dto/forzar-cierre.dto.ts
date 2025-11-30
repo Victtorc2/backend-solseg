@@ -6,6 +6,6 @@ export class ForzarCierreDto {
   turnoId: number;
 
   @IsOptional()
-  @IsString({ message: 'El motivo debe ser un texto válido.' })
+  @IsString({ message: 'El motivo debe ser texto válido.' })
   motivo?: string;
 }

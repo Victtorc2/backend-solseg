@@ -36,7 +36,7 @@ export class AuthService {
 
     return {
       message: 'Login exitoso',
-      access_token: token,
+      token, // ✅ aquí el cambio clave
       user: {
         id: user.id,
         nombre: user.nombre,

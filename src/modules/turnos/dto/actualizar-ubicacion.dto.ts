@@ -1,9 +1,11 @@
-import { IsNotEmpty, IsString } from 'class-validator';
+import { IsNotEmpty, IsString, IsNumber } from 'class-validator';
 
 export class ActualizarUbicacionDto {
   @IsNotEmpty()
+  @IsNumber({}, { message: 'El turnoId debe ser numérico.' })
   turnoId: number;
 
-  @IsString()
+  @IsNotEmpty()
+  @IsString({ message: 'La ubicación actual debe ser texto.' })
   ubicacionActual: string;
 }

@@ -26,11 +26,19 @@ export class Ronda {
   @Column()
   turnoId: string;
 
+  // 🧍‍♂️ Operador que realiza la ronda
   @ManyToOne(() => User, { eager: false })
   operador: User;
 
   @Column()
   operadorId: string;
+
+  // 🧭 Supervisor (si la ronda es verificada o creada por él)
+  @ManyToOne(() => User, { eager: false, nullable: true })
+  supervisor: User;
+
+  @Column({ nullable: true })
+  supervisorId: string;
 
   @Column({ type: 'timestamp' })
   fechaInicio: Date;

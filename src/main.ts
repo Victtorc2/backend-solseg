@@ -25,7 +25,7 @@ async function bootstrap() {
   app.useWebSocketAdapter(new IoAdapter(app));
 
   const port = process.env.PORT ?? 3000;
-  await app.listen(port);
+await app.listen(port, '0.0.0.0');
 
   console.log(`🚀 Servidor corriendo en: http://localhost:${port}`);
   console.log(`📂 Archivos estáticos: http://localhost:${port}/uploads`);

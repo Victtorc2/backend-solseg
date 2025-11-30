@@ -1,7 +1,8 @@
-import { IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import { IsNotEmpty, IsOptional, IsString, IsNumber } from 'class-validator';
 
 export class FinalizarTurnoDto {
   @IsNotEmpty()
+  @IsNumber({}, { message: 'El turnoId debe ser numérico.' })
   turnoId: number;
 
   @IsOptional()

@@ -14,6 +14,13 @@ export class RondaResumen {
   @Column()
   operadorNombre: string;
 
+  // 👁️ Supervisor que revisa o crea la ronda (opcional)
+  @Column({ nullable: true })
+  supervisorId: string;
+
+  @Column({ nullable: true })
+  supervisorNombre: string;
+
   @Column({ type: 'timestamp' })
   fechaInicio: Date;
 

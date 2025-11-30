@@ -9,12 +9,14 @@ import { IncidenciasModule } from './modules/incidencias/incidencias.module';
 import { RondasModule } from './modules/rondas/rondas.module';
 import { ReportesModule } from './modules/reportes-pdf/reportes-pdf.module';
 import { NotificacionesModule } from './modules/notificaciones/notificaciones.module';
+import { ScheduleModule } from '@nestjs/schedule';
+
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
 
     TypeOrmModule.forRootAsync({
-      imports: [ConfigModule,RondasModule],
+      imports: [ConfigModule,RondasModule,   ScheduleModule.forRoot(),],
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
         type: 'mysql',

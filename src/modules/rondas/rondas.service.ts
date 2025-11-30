@@ -5,7 +5,7 @@ import {
   InternalServerErrorException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, DeepPartial } from 'typeorm';
 import { Ronda, EstadoRonda } from './entities/ronda.entity';
 import { RondaResumen } from './entities/ronda-resumen.entity';
 import { Ocurrencia } from './entities/ocurrencia.entity';
@@ -29,23 +29,26 @@ export class RondasService {
     @InjectRepository(Herramienta) private readonly herramientaRepo: Repository<Herramienta>,
     @InjectRepository(Turno) private readonly turnoRepo: Repository<Turno>,
     private readonly bitacoraService: BitacoraService,
-  ) {}
+  ) { }
 
   // ===========================================================
-  // 🟢 CREAR RONDA
+  // 🟢 CREAR RONDA (OPERADOR o SUPERVISOR)
   // ===========================================================
-  async crearRonda(createDto: CreateRondaDto, operadorId: string, operadorNombre: string) {
+  async crearRonda(
+    createDto: CreateRondaDto,
+    usuarioId: string,
+    usuarioNombre: string,
+    rol?: string,
+  ) {
     const { turnoId } = createDto;
 
-    // validar existencia de ronda abierta por operador
+    // validar existencia de ronda abierta por este usuario como operador
     const abierta = await this.rondaRepo.findOne({
-      where: { operadorId, estado: EstadoRonda.EN_CURSO },
+      where: { operadorId: usuarioId, estado: EstadoRonda.EN_CURSO },
     });
-    if (abierta) {
-      throw new BadRequestException('Ya tienes una ronda en curso.');
-    }
+    if (abierta) throw new BadRequestException('Ya tienes una ronda en curso.');
 
-    // convertir turnoId (string) a número para buscar turno (Turno.id es number)
+    // validar turno
     const turnoIdNum = Number(turnoId);
     if (isNaN(turnoIdNum)) throw new BadRequestException('El turnoId debe ser numérico.');
 
@@ -55,62 +58,77 @@ export class RondasService {
     });
     if (!turno) throw new NotFoundException('Turno no encontrado.');
 
-    // crear Ronda (guardamos turnoId como string porque tu entidad Ronda usa string)
-    const ronda = this.rondaRepo.create({
-      turnoId, // string UUID o string numérico según tu diseño
-      operadorId,
+    // preparar datos usando DeepPartial para evitar problemas de sobrecarga
+    const rondaData: DeepPartial<Ronda> = {
+      turnoId: String(turnoId),
+      operadorId: usuarioId,
+      // si el rol es SUPERVISOR, lo dejamos como supervisorId; en otro caso omitimos
+      supervisorId: rol === 'SUPERVISOR' ? usuarioId : undefined,
       fechaInicio: new Date(),
       estado: EstadoRonda.EN_CURSO,
-      herramientasEntregadas: createDto.herramientasEntregadas ?? null,
+      herramientasEntregadas: createDto.herramientasEntregadas ?? undefined,
       lugaresRecorridos: createDto.lugaresRecorridos ?? [],
-      ubicacionInicio: createDto.ubicacionInicio ?? null,
-    });
+      ubicacionInicio: createDto.ubicacionInicio ?? undefined,
+    };
 
+    const ronda = this.rondaRepo.create(rondaData as DeepPartial<Ronda>);
     const saved = await this.rondaRepo.save(ronda);
 
-    // crear resumen
-    const resumen = this.resumenRepo.create({
+    // resumen
+    const resumenData: DeepPartial<RondaResumen> = {
       rondaId: saved.id,
-      operadorId,
-      operadorNombre,
+      operadorId: usuarioId,
+      operadorNombre: usuarioNombre,
+      supervisorId: rol === 'SUPERVISOR' ? usuarioId : undefined,
+      supervisorNombre: rol === 'SUPERVISOR' ? usuarioNombre : undefined,
       fechaInicio: saved.fechaInicio,
       estado: saved.estado,
       zonasVisitadas: (saved.lugaresRecorridos || []).length,
       ocurrencias: 0,
-    });
+    };
+
+    const resumen = this.resumenRepo.create(resumenData as DeepPartial<RondaResumen>);
     await this.resumenRepo.save(resumen);
 
-    // registrar en bitácora (si existe)
+    // evento bitácora (si existe bitacora en el turno)
     if (turno.bitacora) {
+      const prefijo = rol === 'SUPERVISOR' ? 'El supervisor' : 'El operador';
       await this.bitacoraService.registrarEvento({
         bitacoraId: turno.bitacora.id,
         tipo: TipoEvento.INICIO_RONDA,
-        detalle: `El operador ${operadorNombre} inició una nueva ronda.`,
-        operadorId,
+        detalle: `${prefijo} ${usuarioNombre} inició una nueva ronda.`,
+        operadorId: usuarioId,
       });
-    } else {
-      // no es bloqueo, solo info
-      console.warn(`⚠️ El turno ${turno.id} no tiene bitácora asociada.`);
     }
 
     return saved;
   }
 
   // ===========================================================
-  // 🟡 FINALIZAR RONDA
+  // 🟡 FINALIZAR RONDA (OPERADOR o SUPERVISOR)
   // ===========================================================
-  async finalizarRonda(rondaId: string, operadorId: string, ubicacionFin?: string) {
+  async finalizarRonda(
+    rondaId: string,
+    usuarioId: string,
+    ubicacionFin?: string,
+    rol?: string,
+  ) {
     const ronda = await this.rondaRepo.findOne({ where: { id: rondaId } });
     if (!ronda) throw new NotFoundException('Ronda no encontrada.');
-    if (ronda.operadorId !== operadorId)
+
+    // autorización: puede finalizar quien sea operador o supervisor asignado a la ronda
+    const esPropietario = ronda.operadorId === usuarioId || ronda.supervisorId === usuarioId;
+    if (!esPropietario)
       throw new BadRequestException('No puedes finalizar una ronda que no es tuya.');
+
     if (ronda.estado !== EstadoRonda.EN_CURSO)
-      throw new BadRequestException('La ronda ya está finalizada o no está en curso.');
+      throw new BadRequestException('La ronda ya fue finalizada.');
 
     ronda.fechaFin = new Date();
     ronda.ubicacionFin = ubicacionFin ?? null;
-    const diffMs = ronda.fechaFin.getTime() - ronda.fechaInicio.getTime();
-    ronda.duracionMinutos = Math.round(diffMs / 60000);
+    ronda.duracionMinutos = Math.round(
+      (ronda.fechaFin.getTime() - ronda.fechaInicio.getTime()) / 60000,
+    );
     ronda.estado = EstadoRonda.FINALIZADA;
 
     const saved = await this.rondaRepo.save(ronda);
@@ -126,18 +144,19 @@ export class RondasService {
       await this.resumenRepo.save(resumen);
     }
 
-    // buscar turno y registrar evento si corresponde
+    // registrar evento en bitácora si aplica
     const turnoIdNum = Number(ronda.turnoId);
     const turno = isNaN(turnoIdNum)
       ? null
       : await this.turnoRepo.findOne({ where: { id: turnoIdNum }, relations: ['bitacora'] });
 
     if (turno?.bitacora) {
+      const prefijo = rol === 'SUPERVISOR' ? 'El supervisor' : 'El operador';
       await this.bitacoraService.registrarEvento({
         bitacoraId: turno.bitacora.id,
         tipo: TipoEvento.FIN_RONDA,
-        detalle: `El operador ${operadorId} finalizó la ronda ${ronda.id}.`,
-        operadorId,
+        detalle: `${prefijo} finalizó la ronda ${ronda.id}.`,
+        operadorId: usuarioId,
       });
     }
 
@@ -145,18 +164,25 @@ export class RondasService {
   }
 
   // ===========================================================
-  // 🔵 AGREGAR OCURRENCIA
+  // 🔵 AGREGAR OCURRENCIA (OPERADOR o SUPERVISOR)
   // ===========================================================
-  async agregarOcurrencia(rondaId: string, dto: CreateOcurrenciaDto) {
+  async agregarOcurrencia(
+    rondaId: string,
+    dto: CreateOcurrenciaDto,
+    usuarioId?: string,
+    rol?: string,
+  ) {
     const ronda = await this.rondaRepo.findOne({ where: { id: rondaId } });
     if (!ronda) throw new NotFoundException('Ronda no encontrada.');
-    if (ronda.estado !== EstadoRonda.EN_CURSO)
-      throw new BadRequestException('Solo se pueden agregar ocurrencias a una ronda en curso.');
 
-    const ocurrencia = this.ocurrenciaRepo.create({
+    if (ronda.estado !== EstadoRonda.EN_CURSO)
+      throw new BadRequestException('Solo se pueden agregar ocurrencias a rondas activas.');
+
+    const ocurrenciaData: DeepPartial<Ocurrencia> = {
       ...dto,
-      rondaId: ronda.id,
-    });
+      rondaId,
+    };
+    const ocurrencia = this.ocurrenciaRepo.create(ocurrenciaData);
     const saved = await this.ocurrenciaRepo.save(ocurrencia);
 
     // actualizar resumen
@@ -166,18 +192,19 @@ export class RondasService {
       await this.resumenRepo.save(resumen);
     }
 
-    // registrar en bitácora si turno tiene bitácora
+    // evento bitácora
     const turnoIdNum = Number(ronda.turnoId);
     const turno = isNaN(turnoIdNum)
       ? null
       : await this.turnoRepo.findOne({ where: { id: turnoIdNum }, relations: ['bitacora'] });
 
     if (turno?.bitacora) {
+      const prefijo = rol === 'SUPERVISOR' ? 'El supervisor' : 'El operador';
       await this.bitacoraService.registrarEvento({
         bitacoraId: turno.bitacora.id,
         tipo: TipoEvento.NUEVA_INCIDENCIA,
-        detalle: `Se registró una ocurrencia en la ronda ${ronda.id}.`,
-        operadorId: ronda.operadorId,
+        detalle: `${prefijo} registró una ocurrencia en la ronda ${ronda.id}.`,
+        operadorId: usuarioId ?? ronda.operadorId,
       });
     }
 
@@ -185,9 +212,14 @@ export class RondasService {
   }
 
   // ===========================================================
-  // 📸 SUBIR FOTOS
+  // 📸 SUBIR FOTOS (OPERADOR o SUPERVISOR)
   // ===========================================================
-  async subirFotos(rondaId: string, archivos: Express.Multer.File[]) {
+  async subirFotos(
+    rondaId: string,
+    archivos: Express.Multer.File[],
+    usuarioId?: string,
+    rol?: string,
+  ) {
     const uploadDir = path.join(process.cwd(), 'uploads', 'rondas', rondaId);
     fs.mkdirSync(uploadDir, { recursive: true });
 
@@ -197,36 +229,32 @@ export class RondasService {
     for (const file of archivos) {
       const safeName = `${Date.now()}_${file.originalname.replace(/\s+/g, '_')}`;
       const dest = path.join(uploadDir, safeName);
-
       try {
-        if (!file.mimetype.startsWith('image/')) {
-          throw new BadRequestException('Solo se permiten imágenes');
-        }
-        if (file.size > 5 * 1024 * 1024) {
-          throw new BadRequestException('Máximo 5 MB por imagen');
-        }
+        if (!file.mimetype.startsWith('image/'))
+          throw new BadRequestException('Solo se permiten imágenes.');
+        if (file.size > 5 * 1024 * 1024)
+          throw new BadRequestException('Máximo 5 MB por imagen.');
 
         fs.writeFileSync(dest, file.buffer);
         const url = `${baseUrl}/uploads/rondas/${rondaId}/${safeName}`;
 
-        const foto = this.fotoRepo.create({
+        const fotoData: DeepPartial<Foto> = {
           rondaId,
           filename: safeName,
           url,
-        });
-
+        };
+        const foto = this.fotoRepo.create(fotoData);
         await this.fotoRepo.save(foto);
         fotos.push(foto);
-      } catch (err: any) {
+      } catch (err) {
         if (fs.existsSync(dest)) fs.unlinkSync(dest);
-        console.error('Error guardando foto:', err.message || err);
         throw new InternalServerErrorException('Error al guardar imagen.');
       }
     }
 
-    // obtén ronda y turno para registrar en bitácora
+    // registrar evento en bitácora
     const ronda = await this.rondaRepo.findOne({ where: { id: rondaId } });
-    if (!ronda) throw new NotFoundException('Ronda no encontrada');
+    if (!ronda) throw new NotFoundException('Ronda no encontrada.');
 
     const turnoIdNum = Number(ronda.turnoId);
     const turno = isNaN(turnoIdNum)
@@ -234,15 +262,12 @@ export class RondasService {
       : await this.turnoRepo.findOne({ where: { id: turnoIdNum }, relations: ['bitacora'] });
 
     if (turno?.bitacora) {
-      if (!ronda.operadorId) {
-        throw new BadRequestException('La ronda no tiene operador asignado');
-      }
-
+      const prefijo = rol === 'SUPERVISOR' ? 'El supervisor' : 'El operador';
       await this.bitacoraService.registrarEvento({
         bitacoraId: turno.bitacora.id,
         tipo: TipoEvento.SUBIR_EVIDENCIA,
-        detalle: `${fotos.length} fotos subidas a la ronda ${rondaId}.`,
-        operadorId: ronda.operadorId,
+        detalle: `${prefijo} subió ${fotos.length} foto(s) a la ronda ${rondaId}.`,
+        operadorId: usuarioId ?? ronda.operadorId,
       });
     }
 
@@ -250,11 +275,12 @@ export class RondasService {
   }
 
   // ===========================================================
-  // 📜 HISTORIAL Y DETALLES
+  // 📜 HISTORIAL Y DETALLE
   // ===========================================================
-  async getResumenHistorial(operadorId: string, page = 1, limit = 10) {
+  async getResumenHistorial(usuarioId: string, page = 1, limit = 10) {
+    // buscar rondas donde fue operador o supervisor (OR)
     const [items, total] = await this.resumenRepo.findAndCount({
-      where: { operadorId },
+      where: [{ operadorId: usuarioId }, { supervisorId: usuarioId }],
       order: { fechaInicio: 'DESC' },
       skip: (page - 1) * limit,
       take: limit,
@@ -263,11 +289,13 @@ export class RondasService {
     return { items, total, page, limit };
   }
 
-  async getRondaDetalle(rondaId: string, operadorId: string, isSupervisor = false) {
+  async getRondaDetalle(rondaId: string, usuarioId: string, isSupervisor = false) {
     const ronda = await this.rondaRepo.findOne({ where: { id: rondaId } });
     if (!ronda) throw new NotFoundException('Ronda no encontrada.');
-    if (!isSupervisor && ronda.operadorId !== operadorId)
-      throw new BadRequestException('No autorizado para ver esta ronda.');
+
+    const autorizado =
+      isSupervisor || ronda.operadorId === usuarioId || ronda.supervisorId === usuarioId;
+    if (!autorizado) throw new BadRequestException('No autorizado para ver esta ronda.');
 
     const ocurrencias = await this.ocurrenciaRepo.find({ where: { rondaId } });
     const fotos = await this.fotoRepo.find({ where: { rondaId } });
@@ -282,13 +310,11 @@ export class RondasService {
     if (!['SUPERVISOR', 'ADMIN'].includes(requestingUserRole))
       throw new BadRequestException('No autorizado para descargar fotos.');
 
-    const foto = await this.fotoRepo.findOne({
-      where: { id: fotoId, rondaId },
-    });
+    const foto = await this.fotoRepo.findOne({ where: { id: fotoId, rondaId } });
     if (!foto) throw new NotFoundException('Foto no encontrada.');
 
     const filePath = path.join(process.cwd(), 'uploads', 'rondas', rondaId, foto.filename);
-    if (!fs.existsSync(filePath)) throw new NotFoundException('Archivo no encontrado en disco.');
+    if (!fs.existsSync(filePath)) throw new NotFoundException('Archivo no encontrado.');
 
     return filePath;
   }
