@@ -37,21 +37,21 @@ export class IncidenciasController {
     return this.service.crearIncidencia(dto, req.user, files);
   }
 
-  // 📄 Listar incidencias
+  //  Listar incidencias
   @Roles('OPERADOR', 'SUPERVISOR')
   @Get()
   async listar(@Req() req: any) {
     return this.service.listar(req.user);
   }
 
-  // 🔍 Detalle de incidencia
+  //  Detalle de incidencia
   @Roles('OPERADOR', 'SUPERVISOR')
   @Get(':id')
   async detalle(@Param('id') id: string, @Req() req: any) {
     return this.service.detalle(id, req.user);
   }
 
-  // ✏️ Editar incidencia
+  //  Editar incidencia
   @Roles('OPERADOR', 'SUPERVISOR')
   @Patch(':id')
   async editar(
@@ -62,7 +62,7 @@ export class IncidenciasController {
     return this.service.editar(id, req.user, dto);
   }
 
-  // 🖼️ Subir evidencias adicionales
+  //  Subir evidencias adicionales
   @Roles('OPERADOR', 'SUPERVISOR')
   @Post(':id/evidencias')
   @UseInterceptors(FilesInterceptor('files'))
