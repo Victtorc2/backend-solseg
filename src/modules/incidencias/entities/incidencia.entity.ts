@@ -39,7 +39,12 @@ export class Incidencia {
   turno: Turno;
 
 @Column({ type: 'json', nullable: true })
-evidencias: any[];
+evidencias: {
+  nombre: string;
+  ruta: string;
+  tipo: string;
+  tamaño: number;
+}[];
 
 
   @CreateDateColumn()
